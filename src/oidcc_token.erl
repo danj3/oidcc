@@ -1161,6 +1161,8 @@ authorization_headers(
     Claims :: oidcc_jwt_util:claims(), ClientId :: binary(), TrustedAudiences :: [binary()] | any.
 verify_aud_claim(#{<<"aud">> := ClientId}, ClientId, _TrustedAudiences) ->
     ok;
+verify_aud_claim(#{<<"aud">> := _Audience}, _ClientId, any) ->
+    ok;
 verify_aud_claim(#{<<"aud">> := Audience} = Claims, ClientId, any) when is_list(Audience) ->
     case lists:member(ClientId, Audience) of
         true -> ok;
