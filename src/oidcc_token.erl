@@ -942,8 +942,11 @@ validate_id_token(IdToken, ClientContext, Opts) when is_map(Opts) ->
             List when is_list(List) -> List
         end,
 
+    TrustedAudiences = maps:get(trusted_audiences, Opts, any),
+
     validate_jwt(IdToken, ClientContext, ValidateOpts, fun(Claims) ->
         maybe
+            ok ?= verify_aud_claim(Claims, ClientId, TrustedAudiences),
             ok ?= oidcc_jwt_util:verify_claims(Claims, ExpClaims),
             ok ?= verify_missing_required_claims(Claims),
             ok ?= verify_azp_claim(Claims, ValidateAzp),
@@ -1075,7 +1078,7 @@ int_validate_jwt(Token, ClientContext, Opts, AdditionalClaimValidation) ->
         end,
     Jwks2 = oidcc_jwt_util:merge_client_secret_oct_keys(Jwks1, SigningAlgs, ClientSecret),
     Jwks = oidcc_jwt_util:merge_client_secret_oct_keys(Jwks2, EncryptionAlgs, ClientSecret),
-    TrustedAudiences = maps:get(trusted_audiences, Opts, any),
+    TrustedAudiences = maps:get(trusted_audiences, Opts, []),
 
     maybe
         {ok, {#jose_jwt{fields = Claims}, Jws}} ?=
@@ -1093,7 +1096,7 @@ int_validate_jwt(Token, ClientContext, Opts, AdditionalClaimValidation) ->
             end,
         ok ?= oidcc_jwt_util:verify_claims(Claims, ExpectedClaims),
         ok ?= verify_missing_required_claims(Claims),
-        ok ?= verify_aud_claim(Claims, ClientId, TrustedAudiences),
+        ok ?= validate_aud_claim(Claims, ClientId, TrustedAudiences),
         ok ?= verify_exp_claim(Claims),
         ok ?= verify_nbf_claim(Claims),
         ok ?= AdditionalClaimValidation(Claims),
@@ -1179,6 +1182,42 @@ verify_aud_claim(#{<<"aud">> := Audience} = Claims, ClientId, TrustedAudiences0)
     end;
 verify_aud_claim(Claims, ClientId, _TrustedAudiences) ->
     {error, {missing_claim, {<<"aud">>, ClientId}, Claims}}.
+
+%% This is the OAuth2.0 validation, less strict than ID token verification
+-spec validate_aud_claim(Claims, ClientId, TrustedAudiences) -> ok | {error, error()} when
+    Claims :: oidcc_jwt_util:claims(), ClientId :: binary(), TrustedAudiences :: [binary()] | any.
+%% aud is literal ClientId
+validate_aud_claim(#{<<"aud">> := ClientId}, ClientId, _TrustedAudiences) ->
+    ok;
+validate_aud_claim(#{<<"aud">> := _Audience}, _ClientId, []) ->
+    ok;
+%% aud is list, list contains ClientId or a TrustedAudience
+validate_aud_claim(#{<<"aud">> := Audience} = Claims, ClientId, TrustedAudiences0) when
+    is_list(Audience)
+->
+    TrustedAudiences = [ClientId | TrustedAudiences0],
+    Filter = fun
+        (_A, true) -> true;
+        (A, _) -> lists:member(A, TrustedAudiences)
+    end,
+    maybe
+        false ?= lists:member(ClientId, Audience),
+        false ?= lists:foldr(Filter, Audience),
+        {error, {missing_claim, {<<"aud">>, ClientId}, Claims}}
+    else
+        true -> ok
+    end;
+validate_aud_claim(#{<<"aud">> := Audience} = Claims, ClientId, TrustedAudiences) when
+    is_list(TrustedAudiences)
+->
+    case lists:member(Audience, TrustedAudiences) of
+        true ->
+            ok;
+        false ->
+            {error, {missing_claim, {<<"aud">>, ClientId}, Claims}}
+    end;
+validate_aud_claim(_Claims, _ClientId, _TrustedAudiences) ->
+    ok.
 
 -spec verify_azp_claim(Claims, Mode) -> ok | {error, error()} when
     Claims :: oidcc_jwt_util:claims(), Mode :: [binary()] | any.

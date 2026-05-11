@@ -2226,7 +2226,8 @@ validate_jwt_test() ->
     end,
 
     Opts = #{
-        signing_algs => [<<"RS256">>]
+        signing_algs => [<<"RS256">>],
+        trusted_audiences => [<<"correct">>]
     },
 
     ?assertEqual(
